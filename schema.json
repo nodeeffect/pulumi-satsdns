@@ -1,0 +1,106 @@
+{
+  "name": "satsdns",
+  "displayName": "SatsDNS",
+  "description": "Manage DNS record sets in existing SatsDNS hosted zones.",
+  "version": "__VERSION__",
+  "language": {
+    "csharp": {
+      "namespaces": {
+        "satsdns": "SatsDns"
+      },
+      "packageReferences": {
+        "Pulumi": "3.88.0"
+      }
+    }
+  },
+  "config": {
+    "variables": {
+      "zoneToken": {
+        "type": "string",
+        "secret": true,
+        "description": "Secret SatsDNS zone token (jdz_...), not the domain registration token."
+      }
+    }
+  },
+  "provider": {
+    "inputProperties": {
+      "zoneToken": {
+        "type": "string",
+        "secret": true,
+        "description": "Secret SatsDNS zone token (jdz_...), not the domain registration token."
+      }
+    },
+    "requiredInputs": [
+      "zoneToken"
+    ]
+  },
+  "resources": {
+    "satsdns:index:RecordSet": {
+      "description": "One DNS record set, identified by zone/name/type. Import an existing RRset rather than overwriting it on create.",
+      "inputProperties": {
+        "zone": {
+          "type": "string",
+          "description": "Existing SatsDNS hosted zone, lower-case ASCII with no trailing dot."
+        },
+        "name": {
+          "type": "string",
+          "description": "Lower-case relative owner name, e.g. www or _acme-challenge; @ for the apex."
+        },
+        "type": {
+          "type": "string",
+          "description": "Upper-case RR type: A, AAAA, CNAME, TXT, MX, SRV, CAA, HTTPS, SVCB, TLSA, NS or DS."
+        },
+        "ttl": {
+          "type": "integer",
+          "description": "Time to live in seconds, 60 to 86400 inclusive. Defaults to 3600.",
+          "default": 3600
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The complete set of 1 to 100 RDATA values (strings in SatsDNS format). Order has no significance."
+        }
+      },
+      "properties": {
+        "zone": {
+          "type": "string",
+          "description": "Existing SatsDNS hosted zone, lower-case ASCII with no trailing dot."
+        },
+        "name": {
+          "type": "string",
+          "description": "Lower-case relative owner name, e.g. www or _acme-challenge; @ for the apex."
+        },
+        "type": {
+          "type": "string",
+          "description": "Upper-case RR type: A, AAAA, CNAME, TXT, MX, SRV, CAA, HTTPS, SVCB, TLSA, NS or DS."
+        },
+        "ttl": {
+          "type": "integer",
+          "description": "Time to live in seconds, 60 to 86400 inclusive. Defaults to 3600."
+        },
+        "records": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The complete set of 1 to 100 RDATA values (strings in SatsDNS format). Order has no significance."
+        }
+      },
+      "requiredInputs": [
+        "zone",
+        "name",
+        "type",
+        "records"
+      ],
+      "required": [
+        "zone",
+        "name",
+        "type",
+        "ttl",
+        "records"
+      ]
+    }
+  }
+}

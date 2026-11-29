@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="sdk/dotnet/version.txt" LogicalName="satsdns.version.txt" />
+    <EmbeddedResource Include="schema.json" LogicalName="satsdns.schema.json" />
+    <Compile Include="SatsDnsApi.fs" />
+    <Compile Include="SatsDnsProvider.fs" />
+    <Compile Include="Program.fs" />
+    <PackageReference Include="Pulumi" Version="3.88.0" />
+  </ItemGroup>
+</Project>

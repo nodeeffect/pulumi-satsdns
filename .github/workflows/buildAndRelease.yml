@@ -1,0 +1,55 @@
+name: Build and release
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  PULUMI_VERSION: 3.201.0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - uses: pulumi/actions@v6.2.0
+        with:
+          pulumi-version: ${{ env.PULUMI_VERSION }}
+      - name: Build and test provider (offline DNS fixture)
+        run: |
+          dotnet build
+          dotnet fsi tests/RecordSet.fsx
+      - name: Verify generated SDK matches the provider and pack it
+        run: |
+          pulumi package gen-sdk --language dotnet --out "$RUNNER_TEMP/sdk" .
+          diff -ru --exclude=version.txt --exclude=bin --exclude=obj sdk/dotnet "$RUNNER_TEMP/sdk/dotnet"
+          dotnet build sdk/dotnet -c Release -p:PackageOutputPath="$PWD/artifacts"
+      - name: Package source plugin
+        run: git archive --format=tar.gz -o artifacts/pulumi-satsdns.tar.gz HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: satsdns-release
+          path: artifacts/
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: satsdns-release
+          path: artifacts
+      - name: Publish release for the version in version.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$TAG" = "$(cat sdk/dotnet/version.txt)"
+          gh release create "$TAG" --verify-tag --generate-notes artifacts/*
