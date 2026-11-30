@@ -28,7 +28,7 @@ jobs:
           diff -ru --exclude=version.txt --exclude=bin --exclude=obj sdk/dotnet "$RUNNER_TEMP/sdk/dotnet"
           dotnet build sdk/dotnet -c Release -p:PackageOutputPath="$PWD/artifacts"
       - name: Package source plugin
-        run: git archive --format=tar.gz -o artifacts/pulumi-satsdns.tar.gz HEAD
+        run: git archive --format=zip -o artifacts/pulumi-satsdns.zip HEAD
       - uses: actions/upload-artifact@v4
         with:
           name: satsdns-release
