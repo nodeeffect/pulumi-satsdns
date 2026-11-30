@@ -1,3 +1,5 @@
+#!/usr/bin/env -S dotnet fsi
+
 // Run after `dotnet build`. No credentials, network requests or live records needed.
 #r "nuget: Pulumi, 3.88.0"
 #r "../bin/Debug/net8.0/pulumi-satsdns.dll"
