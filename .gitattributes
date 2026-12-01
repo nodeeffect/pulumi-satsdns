@@ -1,0 +1,2 @@
+# Keep development-only files out of release artifacts (git archive .zip)
+tests/ export-ignore
