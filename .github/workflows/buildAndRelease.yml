@@ -22,6 +22,7 @@ jobs:
         run: |
           dotnet build
           dotnet fsi tests/RecordSet.fsx
+          dotnet fsi tests/DomainNameservers.fsx
       - name: Verify generated SDK matches the provider and pack it
         run: |
           pulumi package gen-sdk --language dotnet --out "$RUNNER_TEMP/sdk" .

@@ -19,7 +19,7 @@ namespace Pulumi.SatsDns
         /// <param name="name">The unique name of the resource</param>
         /// <param name="args">The arguments used to populate this resource's properties</param>
         /// <param name="options">A bag of options that control this resource's behavior</param>
-        public Provider(string name, ProviderArgs args, CustomResourceOptions? options = null)
+        public Provider(string name, ProviderArgs? args = null, CustomResourceOptions? options = null)
             : base("satsdns", name, args ?? new ProviderArgs(), MakeResourceOptions(options, ""))
         {
         }
@@ -39,7 +39,23 @@ namespace Pulumi.SatsDns
 
     public sealed class ProviderArgs : global::Pulumi.ResourceArgs
     {
-        [Input("zoneToken", required: true)]
+        [Input("domainToken")]
+        private Input<string>? _domainToken;
+
+        /// <summary>
+        /// Registrar token (jdd_...) for DomainNameservers, instead of zoneToken.
+        /// </summary>
+        public Input<string>? DomainToken
+        {
+            get => _domainToken;
+            set
+            {
+                var emptySecret = Output.CreateSecret(0);
+                _domainToken = Output.Tuple<Input<string>?, int>(value, emptySecret).Apply(t => t.Item1);
+            }
+        }
+
+        [Input("zoneToken")]
         private Input<string>? _zoneToken;
 
         /// <summary>

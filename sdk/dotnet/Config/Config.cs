@@ -32,6 +32,16 @@ namespace Pulumi.SatsDns
 
         private static readonly global::Pulumi.Config __config = new global::Pulumi.Config("satsdns");
 
+        private static readonly __Value<string?> _domainToken = new __Value<string?>(() => __config.Get("domainToken"));
+        /// <summary>
+        /// Registrar token (jdd_...) for DomainNameservers, instead of zoneToken.
+        /// </summary>
+        public static string? DomainToken
+        {
+            get => _domainToken.Get();
+            set => _domainToken.Set(value);
+        }
+
         private static readonly __Value<string?> _zoneToken = new __Value<string?>(() => __config.Get("zoneToken"));
         /// <summary>
         /// Secret SatsDNS zone token (jdz_...), not the domain registration token.

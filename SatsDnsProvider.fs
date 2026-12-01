@@ -112,44 +112,12 @@ module private State =
                     yield CheckFailure("name", ex.Message)
         |]
 
-type SatsDnsProvider(client: HttpClient) =
+type RecordSetProvider(client: HttpClient) =
     inherit Provider()
     let api = SatsDnsApi(client)
-    new(_host: IEngine) = new SatsDnsProvider(new HttpClient())
-    static member val Version = State.embedded "version.txt"
 
     interface IDisposable with
         member _.Dispose() = client.Dispose()
-
-    override _.GetSchema(_, _) =
-        Task.FromResult(
-            GetSchemaResponse(Schema = (State.embedded "schema.json").Replace("__VERSION__", SatsDnsProvider.Version))
-        )
-
-    override _.CheckConfig(r, _) =
-        let failures =
-            match State.lookup r.NewInputs "zoneToken" with
-            | Some v when
-                v.IsComputed
-                || (fst (v.TryGetString()) && not (String.IsNullOrWhiteSpace(State.text v)))
-                ->
-                [||]
-            | _ ->
-                [|
-                    CheckFailure("zoneToken", "Supply a SatsDNS zone management token (jdz_...) as a secret.")
-                |]
-
-        Task.FromResult(CheckResponse(Inputs = r.NewInputs, Failures = failures))
-
-    override _.DiffConfig(r, _) =
-        Task.FromResult(
-            DiffResponse(Changes = (State.lookup r.OldInputs "zoneToken" <> State.lookup r.NewInputs "zoneToken"))
-        )
-
-    override _.Configure(r, _) =
-        let token = State.text r.Args.["zoneToken"]
-        client.DefaultRequestHeaders.Authorization <- AuthenticationHeaderValue("Bearer", token)
-        Task.FromResult(ConfigureResponse(SupportsPreview = true))
 
     override _.Check(r, _) =
         let inputs =
@@ -210,3 +178,181 @@ type SatsDnsProvider(client: HttpClient) =
 
     override _.Delete(r, ct) =
         api.Delete(Dns.parseId r.Id, ct) :> Task
+
+/// A domain provider is configured separately from a hosted-zone provider: never
+/// send the registrar credential when a RecordSet resource was requested.
+type SatsDnsProvider(client: HttpClient) =
+    inherit Provider()
+    let records = new RecordSetProvider(client)
+    let registrar = SatsDnsDomainApi(client)
+    let mutable domainProvider = false
+
+    let isDomain kind =
+        kind = "satsdns:index:DomainNameservers"
+
+    let checkCredential kind =
+        if isDomain kind <> domainProvider then
+            failwith "Wrong provider token for SatsDNS resource type."
+
+    let normalize (ns: string array) =
+        ns |> Array.map (fun s -> s.TrimEnd('.').ToLowerInvariant()) |> Array.sort
+
+    let apply (p: Props) ct =
+        task {
+            let domain = State.text p.["domain"]
+            let desired = normalize (State.strings p.["nameservers"])
+            let! live, dnssec = registrar.Get(domain, ct)
+
+            if normalize live <> desired then
+                if not (String.IsNullOrEmpty dnssec) then
+                    failwith "Cannot change delegation with active or pending DNSSEC."
+
+                do! registrar.SetNameservers(domain, desired, ct)
+        }
+
+    new(_host: IEngine) = new SatsDnsProvider(new HttpClient())
+    static member val Version = State.embedded "version.txt"
+
+    interface IDisposable with
+        member _.Dispose() = (records :> IDisposable).Dispose()
+
+    override _.GetSchema(_, _) =
+        Task.FromResult(
+            GetSchemaResponse(Schema = (State.embedded "schema.json").Replace("__VERSION__", SatsDnsProvider.Version))
+        )
+
+    override _.CheckConfig(r, _) =
+        let failures =
+            match State.lookup r.NewInputs "zoneToken", State.lookup r.NewInputs "domainToken" with
+            | Some v, None
+            | None, Some v when
+                v.IsComputed
+                || (fst (v.TryGetString()) && not (String.IsNullOrWhiteSpace(State.text v)))
+                ->
+                [||]
+            | _ ->
+                [|
+                    CheckFailure(
+                        "zoneToken",
+                        "Supply exactly one secret: zoneToken for RRsets or domainToken for delegation."
+                    )
+                |]
+
+        Task.FromResult(CheckResponse(Inputs = r.NewInputs, Failures = failures))
+
+    override _.DiffConfig(r, _) =
+        let changed =
+            [ "zoneToken"; "domainToken" ]
+            |> List.exists (fun k -> State.lookup r.OldInputs k <> State.lookup r.NewInputs k)
+
+        Task.FromResult(DiffResponse(Changes = changed))
+
+    override _.Configure(r, _) =
+        domainProvider <- r.Args.ContainsKey "domainToken"
+        let key = if domainProvider then "domainToken" else "zoneToken"
+        client.DefaultRequestHeaders.Authorization <- AuthenticationHeaderValue("Bearer", State.text r.Args.[key])
+        Task.FromResult(ConfigureResponse(SupportsPreview = true))
+
+    override _.Check(r, ct) =
+        if not (isDomain r.Type) then
+            records.Check(r, ct)
+        else
+            let failures =
+                [|
+                    match State.lookup r.NewInputs "domain" with
+                    | Some v when v.IsComputed || (fst (v.TryGetString()) && Dns.validZone (State.text v)) -> ()
+                    | _ -> yield CheckFailure("domain", "Expected a registered domain.")
+                    match State.lookup r.NewInputs "nameservers" with
+                    | Some v when v.IsComputed -> ()
+                    | Some v ->
+                        let ok, values = v.TryGetArray()
+
+                        if
+                            not ok
+                            || values.Length < 2
+                            || values.Length > 13
+                            || not (
+                                values
+                                |> Seq.forall (fun n ->
+                                    n.IsComputed
+                                    || (fst (n.TryGetString())
+                                        && Dns.validZone ((State.text n).TrimEnd('.').ToLowerInvariant())))
+                            )
+                        then
+                            yield CheckFailure("nameservers", "Expected 2 to 13 nameserver hostnames.")
+                    | None -> yield CheckFailure("nameservers", "Required input.")
+                |]
+
+            Task.FromResult(CheckResponse(Inputs = r.NewInputs, Failures = failures))
+
+    override _.Diff(r, ct) =
+        if not (isDomain r.Type) then
+            records.Diff(r, ct)
+        else
+            task {
+                checkCredential r.Type
+                let! live, _ = registrar.Get(r.Id, ct)
+                let domain = r.NewInputs.["domain"]
+                let ns = r.NewInputs.["nameservers"]
+                let replace = not domain.IsComputed && State.text domain <> r.Id
+                let known, items = ns.TryGetArray()
+
+                let changed =
+                    replace
+                    || not known
+                    || (items |> Seq.exists (fun n -> n.IsComputed))
+                    || normalize live <> normalize (State.strings ns)
+
+                return DiffResponse(Changes = changed, Replaces = (if replace then [| "domain" |] else [||]))
+            }
+
+    override _.Create(r, ct) =
+        checkCredential r.Type
+
+        if not (isDomain r.Type) then
+            records.Create(r, ct)
+        else
+            task {
+                if r.Preview then
+                    return CreateResponse(Properties = r.Properties)
+                else
+                    do! apply r.Properties ct
+                    return CreateResponse(Id = State.text r.Properties.["domain"], Properties = r.Properties)
+            }
+
+    override _.Update(r, ct) =
+        checkCredential r.Type
+
+        if not (isDomain r.Type) then
+            records.Update(r, ct)
+        else
+            task {
+                if not r.Preview then
+                    do! apply r.News ct
+
+                return UpdateResponse(Properties = r.News)
+            }
+
+    override _.Read(r, ct) =
+        checkCredential r.Type
+
+        if not (isDomain r.Type) then
+            records.Read(r, ct)
+        else
+            task {
+                let! live, _ = registrar.Get(r.Id, ct)
+
+                let p =
+                    Props.Empty
+                        .Add("domain", PropertyValue(r.Id))
+                        .Add("nameservers", PropertyValue(ImmutableArray.CreateRange(live |> Seq.map PropertyValue)))
+
+                return ReadResponse(Id = r.Id, Inputs = p, Properties = p)
+            }
+
+    override _.Delete(r, ct) =
+        if isDomain r.Type then
+            Task.CompletedTask
+        else
+            checkCredential r.Type
+            records.Delete(r, ct)

@@ -15,6 +15,7 @@
   },
   "config": {
     "variables": {
+      "domainToken": { "type": "string", "secret": true, "description": "Registrar token (jdd_...) for DomainNameservers, instead of zoneToken." },
       "zoneToken": {
         "type": "string",
         "secret": true,
@@ -24,17 +25,28 @@
   },
   "provider": {
     "inputProperties": {
+      "domainToken": { "type": "string", "secret": true, "description": "Registrar token (jdd_...) for DomainNameservers, instead of zoneToken." },
       "zoneToken": {
         "type": "string",
         "secret": true,
         "description": "Secret SatsDNS zone token (jdz_...), not the domain registration token."
       }
-    },
-    "requiredInputs": [
-      "zoneToken"
-    ]
+    }
   },
   "resources": {
+    "satsdns:index:DomainNameservers": {
+      "description": "Registrar delegation of an existing domain. Reads live delegation during diff. Deletion relinquishes management without resetting nameservers.",
+      "inputProperties": {
+        "domain": { "type": "string" },
+        "nameservers": { "type": "array", "items": { "type": "string" } }
+      },
+      "properties": {
+        "domain": { "type": "string" },
+        "nameservers": { "type": "array", "items": { "type": "string" } }
+      },
+      "requiredInputs": ["domain", "nameservers"],
+      "required": ["domain", "nameservers"]
+    },
     "satsdns:index:RecordSet": {
       "description": "One DNS record set, identified by zone/name/type. Import an existing RRset rather than overwriting it on create.",
       "inputProperties": {

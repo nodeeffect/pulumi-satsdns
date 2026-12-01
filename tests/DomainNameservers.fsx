@@ -1,0 +1,126 @@
+#!/usr/bin/env -S dotnet fsi
+#r "nuget: Pulumi, 3.88.0"
+#r "../bin/Debug/net8.0/pulumi-satsdns.dll"
+
+open System
+open System.Collections.Immutable
+open System.Net
+open System.Net.Http
+open System.Text.Json
+open System.Threading
+open System.Threading.Tasks
+open Pulumi
+open Pulumi.Experimental
+open Pulumi.Experimental.Provider
+open Pulumi.SatsDns
+
+let ct = CancellationToken.None
+let domain = "example.org"
+let wanted = [| "a.ns.cloudflare.com"; "b.ns.cloudflare.com" |]
+let mutable live = [| "ns1.somewhere.example"; "ns2.somewhere.example" |]
+let mutable dnssec: string = null
+let mutable writes = 0
+
+let handler =
+    { new HttpMessageHandler() with
+        override _.SendAsync(req, _) =
+            task {
+                if req.Headers.Authorization.ToString() <> "Bearer test-domain" then
+                    failwith "Unexpected token"
+
+                let path = "/v1/domains/" + domain
+
+                match req.Method.Method, req.RequestUri.AbsolutePath with
+                | "GET", p when p = path -> ()
+                | "PUT", p when p = path + "/nameservers" ->
+                    let! body = req.Content.ReadAsStringAsync()
+                    use doc = JsonDocument.Parse body
+
+                    live <-
+                        [|
+                            for ns in doc.RootElement.GetProperty("nameservers").EnumerateArray() -> ns.GetString()
+                        |]
+
+                    writes <- writes + 1
+                | _ -> failwith "Unexpected request"
+
+                let status =
+                    JsonSerializer.Serialize
+                        {|
+                            nameservers = live
+                            dnssec = {| state = dnssec |}
+                        |}
+
+                return new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(status))
+            }
+    }
+
+let run (t: Task<'T>) = t.GetAwaiter().GetResult()
+
+let check yes message =
+    if not yes then
+        failwith message
+
+let p = new SatsDnsProvider(new HttpClient(handler))
+let urn = Urn("urn:pulumi:test::test::satsdns:index:DomainNameservers::delegation")
+let empty = ImmutableDictionary<string, PropertyValue>.Empty
+
+let props =
+    empty
+        .Add("domain", PropertyValue(domain))
+        .Add("nameservers", PropertyValue(ImmutableArray.CreateRange(wanted |> Array.map PropertyValue)))
+
+p.Configure(
+    ConfigureRequest(
+        ImmutableDictionary.Empty,
+        empty.Add("domainToken", PropertyValue("test-domain")),
+        false,
+        false,
+        false,
+        false
+    ),
+    ct
+)
+|> run
+|> ignore
+
+let create preview =
+    p.Create(CreateRequest(urn, props, TimeSpan.Zero, preview), ct) |> run
+
+let diff () =
+    p.Diff(DiffRequest(urn, domain, props, props, ImmutableArray.Empty, props), ct)
+    |> run
+
+let update preview =
+    p.Update(UpdateRequest(urn, domain, props, props, TimeSpan.Zero, ImmutableArray.Empty, preview, props), ct)
+    |> run
+    |> ignore
+
+create true |> ignore
+update true
+check (writes = 0) "Preview wrote to registrar"
+check ((create false).Id = domain && writes = 1 && live = wanted) "First deploy did not adopt delegation"
+live <- [| "B.NS.CLOUDFLARE.COM."; wanted.[0] |]
+check (not (diff ()).Changes.Value) "Case/order/trailing dot caused a spurious diff"
+update false
+check (writes = 1) "No-op wrote delegation"
+live <- [| "unexpected.example.org"; "wrong.example.org" |]
+check ((diff ()).Changes.Value) "Unchanged checkpoint masked live drift"
+let refreshed = p.Read(ReadRequest(urn, domain, props, props), ct) |> run
+check (refreshed.Properties.["nameservers"] <> props.["nameservers"]) "Refresh did not read live nameservers"
+dnssec <- "pushed"
+
+let refused =
+    try
+        update false
+        false
+    with ex ->
+        ex.Message.Contains("DNSSEC")
+
+check (refused && writes = 1) "Signed domain was redelegated"
+dnssec <- null
+update false
+check (writes = 2 && live = wanted) "Did not repair drift"
+p.Delete(DeleteRequest(urn, domain, props, TimeSpan.Zero, props), ct).GetAwaiter().GetResult()
+check (writes = 2 && live = wanted) "Destroy altered delegation"
+printfn "DomainNameservers lifecycle tests passed"

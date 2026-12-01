@@ -1,6 +1,6 @@
 # pulumi-satsdns
 
-A native F# Pulumi provider and generated .NET SDK for DNS records in an **existing SatsDNS hosted zone**. It does not buy domains, pay invoices, create zones, or change nameservers. Use the **zone management token** (`jdz_…`), not the domain registration token (`jdd_…`). See the [SatsDNS record API](https://satsdns.com/docs#records) and [OpenAPI specification](https://api.satsdns.com/openapi.yaml).
+A native F# Pulumi provider and generated .NET SDK for DNS records in an **existing SatsDNS hosted zone**. It does not buy domains, pay invoices, or create zones. The separate `DomainNameservers` resource manages registrar delegation with a domain-management token. Use the **zone management token** (`jdz_…`), not the domain registration token (`jdd_…`). See the [SatsDNS record API](https://satsdns.com/docs#records) and [OpenAPI specification](https://api.satsdns.com/openapi.yaml).
 
 ## Install
 
@@ -42,16 +42,17 @@ One resource owns the **entire RRset** at `(zone, name, type)`, including all it
 - Create checks for an existing set and refuses to overwrite it. Import it instead: `pulumi import satsdns:index:RecordSet www example.org/www/A`. Don't declare two resources with the same ID or edit the same set concurrently; SatsDNS PUT is an upsert, not an atomic create-if-absent.
 - Run `pulumi refresh` or `pulumi preview --refresh` to detect out-of-band edits. Reordering values alone does not trigger an update. A normal preview never writes DNS.
 
-## Domain delegation from F#
+To manage registrar delegation declaratively, use a `DomainNameservers` resource
+with an explicit provider configured with the secret `domainToken` instead of
+`zoneToken`. Supply the existing `Domain` and desired `Nameservers` and make it
+depend on the destination records. The resource reads live delegation on
+diff/refresh, changes it only when needed, refuses a switch with active/pending
+DNSSEC, and leaves delegation alone on destroy. Use normal Pulumi diff mode
+(not legacy diff).
 
-`SatsDnsDomainApi` provides `Get` and `SetNameservers` for a registered domain.
-Pass it an `HttpClient` authenticated with a **domain-management** token (`jdd_…`),
-not the provider's hosted-zone token (`jdz_…`). `Get` returns the registrar
-nameservers and DNSSEC state. `SatsDnsApi.List` lists user-managed RRsets for
-copying to another DNS host, refusing unexpected service-managed records.
-These library methods do not run as Pulumi resources: callers must confirm that
-all destination records are in place and that DNSSEC is safe before changing
-delegation. Deleting a record-set resource does not change registrar delegation.
+The lower-level `SatsDnsDomainApi` provides `Get` and `SetNameservers` for a
+registered domain. `SatsDnsApi.List` lists user-managed RRsets for copying to
+another DNS host, refusing unexpected service-managed records.
 
 ## Develop and release
 
