@@ -35,4 +35,16 @@ if ns <> [| "ns1.satsdns.com"; "ns2.satsdns.com" |] || not (isNull state) then f
 api.SetNameservers("example.org", [| "one.ns.cloudflare.com"; "two.ns.cloudflare.com" |], CancellationToken.None).Wait()
 if calls.Count <> 2 || calls.[1] <> "PUT https://api.satsdns.com/v1/domains/example.org/nameservers" then
     failwith "Unexpected requests"
-printfn "Domain API tests passed"
+let recordHandler =
+    { new HttpMessageHandler() with
+        override _.SendAsync(req, _) =
+            task {
+                if req.RequestUri.AbsoluteUri <> "https://api.satsdns.com/v1/zones/example.org/records" then
+                    failwith "Wrong zone URL"
+                return new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent("""{"rrsets":[{"name":"example.org.","type":"SOA","managed":true},{"name":"www.example.org.","type":"CNAME","ttl":300,"records":["blue.example.org."]}]}"""))
+            } }
+let recordClient = new HttpClient(recordHandler)
+let rrsets = SatsDnsApi(recordClient).List("example.org", CancellationToken.None).Result
+if rrsets <> [| "www.example.org", "CNAME", 300, [| "blue.example.org." |] |] then
+    failwith "List did not preserve user RRsets"
+printfn "Domain and zone API tests passed"
