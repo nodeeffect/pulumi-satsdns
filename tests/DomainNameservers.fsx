@@ -55,13 +55,13 @@ let handler =
             }
     }
 
-let run (t: Task<'T>) = t.GetAwaiter().GetResult()
+let AwaitResult (taskInst: Task<'T>) = taskInst.GetAwaiter().GetResult()
 
-let check yes message =
+let Assert (yes: bool) (message: string) =
     if not yes then
         failwith message
 
-let p = new SatsDnsProvider(new HttpClient(handler))
+let provider = new SatsDnsProvider(new HttpClient(handler))
 let urn = Urn("urn:pulumi:test::test::satsdns:index:DomainNameservers::delegation")
 let empty = ImmutableDictionary<string, PropertyValue>.Empty
 
@@ -70,57 +70,59 @@ let props =
         .Add("domain", PropertyValue(domain))
         .Add("nameservers", PropertyValue(ImmutableArray.CreateRange(wanted |> Array.map PropertyValue)))
 
-p.Configure(
-    ConfigureRequest(
-        ImmutableDictionary.Empty,
-        empty.Add("domainToken", PropertyValue("test-domain")),
-        false,
-        false,
-        false,
-        false
-    ),
-    ct
-)
-|> run
-|> ignore
+let DoConfigure() =
+    provider.Configure(
+        ConfigureRequest(
+            ImmutableDictionary.Empty,
+            empty.Add("domainToken", PropertyValue("test-domain")),
+            false,
+            false,
+            false,
+            false
+        ),
+        ct
+    )
+    |> AwaitResult
+    |> ignore<ConfigureResponse>
 
-let create preview =
-    p.Create(CreateRequest(urn, props, TimeSpan.Zero, preview), ct) |> run
+let DoCreate preview =
+    provider.Create(CreateRequest(urn, props, TimeSpan.Zero, preview), ct) |> AwaitResult
 
-let diff () =
-    p.Diff(DiffRequest(urn, domain, props, props, ImmutableArray.Empty, props), ct)
-    |> run
+let DoDiff () =
+    provider.Diff(DiffRequest(urn, domain, props, props, ImmutableArray.Empty, props), ct)
+    |> AwaitResult
 
-let update preview =
-    p.Update(UpdateRequest(urn, domain, props, props, TimeSpan.Zero, ImmutableArray.Empty, preview, props), ct)
-    |> run
+let DoUpdate preview =
+    provider.Update(UpdateRequest(urn, domain, props, props, TimeSpan.Zero, ImmutableArray.Empty, preview, props), ct)
+    |> AwaitResult
     |> ignore
 
-create true |> ignore
-update true
-check (writes = 0) "Preview wrote to registrar"
-check ((create false).Id = domain && writes = 1 && live = wanted) "First deploy did not adopt delegation"
+DoConfigure()
+DoCreate true |> ignore<CreateResponse>
+DoUpdate true
+Assert (writes = 0) "Preview wrote to registrar"
+Assert ((DoCreate false).Id = domain && writes = 1 && live = wanted) "First deploy did not adopt delegation"
 live <- [| "B.NS.CLOUDFLARE.COM."; wanted.[0] |]
-check (not (diff ()).Changes.Value) "Case/order/trailing dot caused a spurious diff"
-update false
-check (writes = 1) "No-op wrote delegation"
+Assert (not (DoDiff ()).Changes.Value) "Case/order/trailing dot caused a spurious diff"
+DoUpdate false
+Assert (writes = 1) "No-op wrote delegation"
 live <- [| "unexpected.example.org"; "wrong.example.org" |]
-check ((diff ()).Changes.Value) "Unchanged checkpoint masked live drift"
-let refreshed = p.Read(ReadRequest(urn, domain, props, props), ct) |> run
-check (refreshed.Properties.["nameservers"] <> props.["nameservers"]) "Refresh did not read live nameservers"
+Assert ((DoDiff ()).Changes.Value) "Unchanged checkpoint masked live drift"
+let refreshed = provider.Read(ReadRequest(urn, domain, props, props), ct) |> AwaitResult
+Assert (refreshed.Properties.["nameservers"] <> props.["nameservers"]) "Refresh did not read live nameservers"
 dnssec <- "pushed"
 
 let refused =
     try
-        update false
+        DoUpdate false
         false
     with ex ->
         ex.Message.Contains("DNSSEC")
 
-check (refused && writes = 1) "Signed domain was redelegated"
+Assert (refused && writes = 1) "Signed domain was redelegated"
 dnssec <- null
-update false
-check (writes = 2 && live = wanted) "Did not repair drift"
-p.Delete(DeleteRequest(urn, domain, props, TimeSpan.Zero, props), ct).GetAwaiter().GetResult()
-check (writes = 2 && live = wanted) "Destroy altered delegation"
+DoUpdate false
+Assert (writes = 2 && live = wanted) "Did not repair drift"
+provider.Delete(DeleteRequest(urn, domain, props, TimeSpan.Zero, props), ct).GetAwaiter().GetResult()
+Assert (writes = 2 && live = wanted) "Destroy altered delegation"
 printfn "DomainNameservers lifecycle tests passed"

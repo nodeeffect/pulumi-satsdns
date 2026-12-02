@@ -45,6 +45,6 @@ let recordHandler =
             } }
 let recordClient = new HttpClient(recordHandler)
 let rrsets = SatsDnsApi(recordClient).List("example.org", CancellationToken.None).Result
-if rrsets <> [| "www.example.org", "CNAME", 300, [| "blue.example.org." |] |] then
+if rrsets <> [| "www.example.org", "CNAME", 300, Array.singleton "blue.example.org." |] then
     failwith "List did not preserve user RRsets"
 printfn "Domain and zone API tests passed"
