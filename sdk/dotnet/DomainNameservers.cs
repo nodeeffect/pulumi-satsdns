@@ -21,6 +21,9 @@ namespace Pulumi.SatsDns
         [Output("nameservers")]
         public Output<ImmutableArray<string>> Nameservers { get; private set; } = null!;
 
+        [Output("withdrawDsOnCreate")]
+        public Output<bool?> WithdrawDsOnCreate { get; private set; } = null!;
+
 
         /// <summary>
         /// Create a DomainNameservers resource with the given unique name, arguments, and options.
@@ -76,6 +79,12 @@ namespace Pulumi.SatsDns
             get => _nameservers ?? (_nameservers = new InputList<string>());
             set => _nameservers = value;
         }
+
+        /// <summary>
+        /// Allow removal of the registrar DS before initial delegation. Does not wait for recursive caches to expire; validating resolvers may return SERVFAIL until the old DS TTL expires. Default: false.
+        /// </summary>
+        [Input("withdrawDsOnCreate")]
+        public Input<bool>? WithdrawDsOnCreate { get; set; }
 
         public DomainNameserversArgs()
         {

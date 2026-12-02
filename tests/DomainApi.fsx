@@ -33,8 +33,13 @@ let api = SatsDnsDomainApi(client)
 let ns, state = api.Get("example.org", CancellationToken.None).Result
 if ns <> [| "ns1.satsdns.com"; "ns2.satsdns.com" |] || not (isNull state) then failwith "Wrong status"
 api.SetNameservers("example.org", [| "one.ns.cloudflare.com"; "two.ns.cloudflare.com" |], CancellationToken.None).Wait()
-if calls.Count <> 2 || calls.[1] <> "PUT https://api.satsdns.com/v1/domains/example.org/nameservers" then
-    failwith "Unexpected requests"
+api.WithdrawDs("example.org", CancellationToken.None).Wait()
+if
+    calls.Count <> 3
+    || calls.[1] <> "PUT https://api.satsdns.com/v1/domains/example.org/nameservers"
+    || calls.[2] <> "DELETE https://api.satsdns.com/v1/domains/example.org/dnssec"
+then
+    failwithf "Unexpected requests: %A" calls
 let recordHandler =
     { new HttpMessageHandler() with
         override _.SendAsync(req, _) =

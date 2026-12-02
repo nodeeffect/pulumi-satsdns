@@ -50,9 +50,15 @@ diff/refresh, changes it only when needed, refuses a switch with active/pending
 DNSSEC, and leaves delegation alone on destroy. Use normal Pulumi diff mode
 (not legacy diff).
 
-The lower-level `SatsDnsDomainApi` provides `Get` and `SetNameservers` for a
-registered domain. `SatsDnsApi.List` lists user-managed RRsets for copying to
-another DNS host, refusing unexpected service-managed records.
+For an initial cutover that accepts DNS downtime, `WithdrawDsOnCreate = true`
+allows the resource to withdraw the old DS before it changes nameservers. It
+waits for SatsDNS to clear DNSSEC, not for recursive DS caches to expire. It
+does not publish a new DS. An unchanged delegation or a later update never
+withdraws DNSSEC.
+
+The lower-level `SatsDnsDomainApi` provides `Get`, `SetNameservers`, and
+`WithdrawDs` for a registered domain. `SatsDnsApi.List` lists user-managed RRsets
+for copying to another DNS host, refusing unexpected service-managed records.
 
 ## Develop and release
 

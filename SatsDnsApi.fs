@@ -187,6 +187,13 @@ type SatsDnsDomainApi(client: HttpClient) =
             return ns, state
         }
 
+    /// Withdraw the parent's DS, NOT the signing keys of the hosted zone.
+    member _.WithdrawDs(domain: string, ct: CancellationToken) =
+        task {
+            use! response = client.DeleteAsync(url domain + "/dnssec", ct)
+            response.EnsureSuccessStatusCode() |> ignore
+        }
+
     member _.SetNameservers(domain: string, nameservers: string array, ct: CancellationToken) =
         task {
             if nameservers.Length < 2 || nameservers.Length > 13 ||

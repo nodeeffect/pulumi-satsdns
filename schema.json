@@ -38,11 +38,13 @@
       "description": "Registrar delegation of an existing domain. Reads live delegation during diff. Deletion relinquishes management without resetting nameservers.",
       "inputProperties": {
         "domain": { "type": "string" },
-        "nameservers": { "type": "array", "items": { "type": "string" } }
+        "nameservers": { "type": "array", "items": { "type": "string" } },
+        "withdrawDsOnCreate": { "type": "boolean", "description": "Allow removal of the registrar DS before initial delegation. Does not wait for recursive caches to expire; validating resolvers may return SERVFAIL until the old DS TTL expires. Default: false." }
       },
       "properties": {
         "domain": { "type": "string" },
-        "nameservers": { "type": "array", "items": { "type": "string" } }
+        "nameservers": { "type": "array", "items": { "type": "string" } },
+        "withdrawDsOnCreate": { "type": "boolean" }
       },
       "requiredInputs": ["domain", "nameservers"],
       "required": ["domain", "nameservers"]

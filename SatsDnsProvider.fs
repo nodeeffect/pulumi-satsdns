@@ -197,7 +197,7 @@ type SatsDnsProvider(client: HttpClient) =
     let normalize (ns: string array) =
         ns |> Array.map (fun s -> s.TrimEnd('.').ToLowerInvariant()) |> Array.sort
 
-    let apply (p: Props) ct =
+    let apply creating (p: Props) ct =
         task {
             let domain = State.text p.["domain"]
             let desired = normalize (State.strings p.["nameservers"])
@@ -205,7 +205,28 @@ type SatsDnsProvider(client: HttpClient) =
 
             if normalize live <> desired then
                 if not (String.IsNullOrEmpty dnssec) then
-                    failwith "Cannot change delegation with active or pending DNSSEC."
+                    let withdrawDs =
+                        State.lookup p "withdrawDsOnCreate"
+                        |> Option.exists (fun v -> v.TryGetBool() = (true, true))
+
+                    if not (creating && withdrawDs) then
+                        failwith "Cannot change delegation with active or pending DNSSEC."
+
+                    do! registrar.WithdrawDs(domain, ct)
+
+                    // Wait for the registrar to clear DNSSEC, not for recursive DS caches.
+                    let! _, initialState = registrar.Get(domain, ct)
+                    let mutable state = initialState
+                    let mutable attempts = 24
+
+                    while attempts > 0 && not (String.IsNullOrEmpty state) do
+                        do! Task.Delay(TimeSpan.FromSeconds(5.), ct)
+                        let! _, currentState = registrar.Get(domain, ct)
+                        state <- currentState
+                        attempts <- attempts - 1
+
+                    if not (String.IsNullOrEmpty state) then
+                        failwith "SatsDNS still reports DNSSEC after DS withdrawal; nameservers were not changed."
 
                 do! registrar.SetNameservers(domain, desired, ct)
         }
@@ -281,6 +302,10 @@ type SatsDnsProvider(client: HttpClient) =
                         then
                             yield CheckFailure("nameservers", "Expected 2 to 13 nameserver hostnames.")
                     | None -> yield CheckFailure("nameservers", "Required input.")
+                    match State.lookup r.NewInputs "withdrawDsOnCreate" with
+                    | Some v when not v.IsComputed && not (fst (v.TryGetBool())) ->
+                        yield CheckFailure("withdrawDsOnCreate", "Expected a boolean.")
+                    | _ -> ()
                 |]
 
             Task.FromResult(CheckResponse(Inputs = r.NewInputs, Failures = failures))
@@ -316,7 +341,7 @@ type SatsDnsProvider(client: HttpClient) =
                 if r.Preview then
                     return CreateResponse(Properties = r.Properties)
                 else
-                    do! apply r.Properties ct
+                    do! apply true r.Properties ct
                     return CreateResponse(Id = State.text r.Properties.["domain"], Properties = r.Properties)
             }
 
@@ -328,7 +353,7 @@ type SatsDnsProvider(client: HttpClient) =
         else
             task {
                 if not r.Preview then
-                    do! apply r.News ct
+                    do! apply false r.News ct
 
                 return UpdateResponse(Properties = r.News)
             }
@@ -342,10 +367,15 @@ type SatsDnsProvider(client: HttpClient) =
             task {
                 let! live, _ = registrar.Get(r.Id, ct)
 
-                let p =
+                let current =
                     Props.Empty
                         .Add("domain", PropertyValue(r.Id))
                         .Add("nameservers", PropertyValue(ImmutableArray.CreateRange(live |> Seq.map PropertyValue)))
+
+                let p =
+                    match State.lookup r.Inputs "withdrawDsOnCreate" with
+                    | Some v -> current.Add("withdrawDsOnCreate", v)
+                    | None -> current
 
                 return ReadResponse(Id = r.Id, Inputs = p, Properties = p)
             }
